@@ -29,9 +29,12 @@ jobs:
 
         run: |
           python <<'EOF'
+          import json
           import os
           import requests
           from urllib.parse import urlparse, urlunparse
+
+          USER_AGENT = "PlayTV/7.1.5 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7"
 
           # ==================================================
           # FETCH JSON
@@ -147,7 +150,7 @@ jobs:
 
               return valid_keys
 
-          def build_stream_url(raw_url):
+          def split_url_and_cookie(raw_url):
               parsed = urlparse(raw_url)
               host = parsed.netloc.lower()
               clean_url = raw_url
@@ -167,10 +170,7 @@ jobs:
               elif "mblive" in host:
                   cookie = mblive_cookie
 
-              if cookie:
-                  sep = "|" if "?" in clean_url else "?|"
-                  return f"{clean_url}{sep}Cookie={cookie}"
-              return clean_url
+              return clean_url, cookie
 
           # ==================================================
           # GENERATE PLAYLIST
@@ -180,18 +180,27 @@ jobs:
 
           def add_channel(ch):
               try:
-                  name = ch.get("name", "Unknown")
-                  category = ch.get("category", "Live TV")
-                  logo = ch.get("logo", "")
-                  url = ch.get("url", "").strip()
+                  name = ch.get("name") or "Unknown"
+                  cid = str(ch.get("id") or "").strip()
+                  category = ch.get("category") or "Live TV"
+                  logo = ch.get("logo") or ""
+                  url = (ch.get("url") or "").strip()
 
                   if not url or url in used:
                       return
                   used.add(url)
 
+                  clean_url, cookie = split_url_and_cookie(url)
+
                   lines.append(
-                      f'#EXTINF:-1 tvg-logo="{logo}" group-title="{category}",{name}'
+                      f'#EXTINF:-1 tvg-id="{cid}" '
+                      f'tvg-name="{name}" '
+                      f'tvg-logo="{logo}" '
+                      f'group-title="{category}", {name}'
                   )
+
+                  if ".mpd" in clean_url.lower():
+                      lines.append("#KODIPROP:inputstream.adaptive.manifest_type=mpd")
 
                   valid_keys = extract_valid_keys(ch)
                   if valid_keys:
@@ -200,8 +209,13 @@ jobs:
                           f"#KODIPROP:inputstream.adaptive.license_key={','.join(valid_keys)}"
                       )
 
-                  lines.append("#KODIPROP:inputstream.adaptive.stream_headers=user-agent=Droovy")
-                  lines.append(build_stream_url(url))
+                  lines.append(f"#EXTVLCOPT:http-user-agent={USER_AGENT}")
+
+                  if cookie:
+                      exthttp = json.dumps({"cookie": cookie}, separators=(",", ":"))
+                      lines.append(f"#EXTHTTP:{exthttp}")
+
+                  lines.append(clean_url)
                   lines.append("")
 
               except Exception as e:
