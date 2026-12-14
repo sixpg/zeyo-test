@@ -29,7 +29,7 @@ jobs:
           PLLIVE_COOKIE_FETCHER: ${{ secrets.PLLIVE_COOKIE_FETCHER }}
 
         run: |
-          python <<EOF
+          python <<'PYEOF'
           import os
           import json
           import requests
@@ -87,20 +87,22 @@ jobs:
           pllive_cookie_data = safe_json(PLLIVE_COOKIE_FETCHER) or {}
 
           # ==================================================
-          # NORMAL COOKIE
+          # MBLIVE COOKIE (from COOKIE_FETCHER)
           # ==================================================
-          normal_cookie = ""
+          mblive_cookie = ""
           if isinstance(cookie_data, list):
               for item in cookie_data:
                   if isinstance(item, dict) and "cookie" in item:
-                      normal_cookie = item["cookie"]
+                      mblive_cookie = item["cookie"]
                       break
 
           print("=" * 60)
-          print(f"NORMAL COOKIE FOUND: {bool(normal_cookie)}")
+          print(f"MBLIVE COOKIE FOUND: {bool(mblive_cookie)}")
+          if mblive_cookie:
+              print(f"MBLIVE COOKIE: {mblive_cookie[:100]}...")
 
           # ==================================================
-          # PLLIVE COOKIE MAP
+          # PLLIVE COOKIE MAP (from PLLIVE_COOKIE_FETCHER)
           # ==================================================
           pllive_cookie_map = {}
           if isinstance(pllive_cookie_data, dict):
@@ -123,31 +125,32 @@ jobs:
                       pass
 
           print("=" * 60)
-          print(f"PLLIVE COOKIES: {len(pllive_cookie_map)}")
+          print(f"PLLIVE COOKIES MAPPED: {len(pllive_cookie_map)}")
 
           # ==================================================
           # GENERATE PLAYLIST
           # ==================================================
           lines = ['#EXTM3U']
-          used = set()
+          used_urls = set()
+          channel_count = 0
 
           def add_channel(ch):
+              global channel_count
               try:
                   name = ch.get("name", "Unknown")
                   cid = str(ch.get("id", "")).strip()
                   category = ch.get("category", "Live TV")
                   logo = ch.get("logo", "")
                   url = ch.get("url", "")
-                  kid = ch.get("keyId", "")
-                  key = ch.get("key", "")
-
+                  
+                  # Skip if no URL or already used
                   if not url:
                       return
-                  if url in used:
+                  if url in used_urls:
                       return
-                  used.add(url)
+                  used_urls.add(url)
 
-                  # Format standard string matching layout requirement
+                  # Add EXTINF line
                   lines.append(
                       f'#EXTINF:-1 tvg-id="{cid}" '
                       f'tvg-name="{name}" '
@@ -155,79 +158,81 @@ jobs:
                       f'group-title="{category}",{name}'
                   )
 
-                  # Add manifest framework mapping if MPD
+                  # Add MPD manifest type if applicable
                   if ".mpd" in url.lower():
                       lines.append("#KODIPROP:inputstream.adaptive.manifest_type=mpd")
 
-                  # Clearkey properties layout
-                  # Supports the new "keys" array with multiple KID/key pairs
+                  # Handle multiple keys from "keys" array
                   keys = ch.get("keys")
-
                   valid_keys = []
 
                   if isinstance(keys, list):
+                      # Multiple keys format
                       for key_item in keys:
                           if not isinstance(key_item, dict):
                               continue
-
+                          
                           key_id = key_item.get("keyId")
                           key_value = key_item.get("key")
-
+                          
                           if key_id is None or key_value is None:
                               continue
-
+                          
                           key_id = str(key_id).strip()
                           key_value = str(key_value).strip()
-
+                          
                           if (
-                              key_id
-                              and key_value
+                              key_id 
+                              and key_value 
                               and key_id.lower() != "null"
                               and key_value.lower() != "null"
                           ):
                               valid_keys.append(f"{key_id}:{key_value}")
-
+                  
                   elif isinstance(keys, dict):
+                      # Single key object format
                       key_id = keys.get("keyId")
                       key_value = keys.get("key")
-
+                      
                       if key_id is not None and key_value is not None:
                           key_id = str(key_id).strip()
                           key_value = str(key_value).strip()
-
+                          
                           if (
-                              key_id
-                              and key_value
+                              key_id 
+                              and key_value 
                               and key_id.lower() != "null"
                               and key_value.lower() != "null"
                           ):
                               valid_keys.append(f"{key_id}:{key_value}")
 
-                  # New multi-key format
+                  # Add clearkey license if valid keys exist
                   if valid_keys:
                       lines.append("#KODIPROP:inputstream.adaptive.license_type=clearkey")
                       lines.append(
                           f"#KODIPROP:inputstream.adaptive.license_key={','.join(valid_keys)}"
                       )
 
-                  # Original single-key format
-                  elif (
-                      kid not in ["", None, "null"]
-                      and key not in ["", None, "null"]
-                  ):
-                      lines.append("#KODIPROP:inputstream.adaptive.license_type=clearkey")
-                      lines.append(
-                          f"#KODIPROP:inputstream.adaptive.license_key={kid}:{key}"
-                      )
-
-                  # Base setup dynamic suffix evaluation
+                  # Determine which cookie to use based on CDN
                   cookie = ""
-                  if "https://jiotvpllive.cdn.jio.com" in url:
-                      cookie = pllive_cookie_map.get(cid, "") or normal_cookie
+                  
+                  # Check if URL contains jiotvpllive.cdn.jio.com (PLLIVE CDN)
+                  if "jiotvpllive.cdn.jio.com" in url:
+                      # Use PLLIVE cookie map
+                      cookie = pllive_cookie_map.get(cid, "")
+                      print(f"  [PLLIVE] {name} (ID: {cid}) - Cookie from map: {bool(cookie)}")
+                  
+                  # Check if URL contains other Jio CDN patterns (MBLIVE or similar)
+                  elif "jiotv" in url.lower() and "cdn" in url.lower():
+                      # Use MBLIVE cookie from COOKIE_FETCHER
+                      cookie = mblive_cookie
+                      print(f"  [MBLIVE] {name} (ID: {cid}) - Using MBLIVE cookie: {bool(cookie)}")
+                  
                   else:
-                      cookie = normal_cookie
+                      # For other URLs, try MBLIVE cookie as fallback
+                      cookie = mblive_cookie
 
-                  # Compile complete stream destination format with User-Agent header prefix
+                  # Build final URL with User-Agent and Cookie
                   if cookie:
                       final_url = f"{url}|User-Agent=Droovy&Cookie={cookie}"
                   else:
@@ -235,27 +240,33 @@ jobs:
 
                   lines.append(final_url)
                   lines.append("")
+                  channel_count += 1
 
               except Exception as e:
-                  print(f"CHANNEL ERROR: {e}")
+                  print(f"CHANNEL ERROR ({ch.get('name', 'Unknown')}): {e}")
 
           # ==================================================
-          # PROCESS CHANNELS
+          # PROCESS ALL CHANNELS
           # ==================================================
+          print("=" * 60)
+          print("PROCESSING CHANNELS...")
           for ch in channels:
               add_channel(ch)
 
           # ==================================================
           # SAVE FILE
           # ==================================================
-          with open("jtv.m3u", "w", encoding="utf-8") as f:
+          output_file = "jtv.m3u"
+          with open(output_file, "w", encoding="utf-8") as f:
               f.write("\n".join(lines))
 
           print("=" * 60)
-          print(f"GENERATED CHANNELS: {len(used)}")
+          print(f"GENERATED CHANNELS: {channel_count}")
+          print(f"UNIQUE URLs: {len(used_urls)}")
+          print(f"OUTPUT FILE: {output_file}")
           print("=" * 60)
           print("DONE")
-          EOF
+          PYEOF
 
       - name: Commit Playlist
         run: |
