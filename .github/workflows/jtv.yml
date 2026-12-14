@@ -22,7 +22,7 @@ jobs:
         run: |
           pip install requests
 
-      - name: Generate Playlist
+      - name: Debug Fetch
         env:
           CHANNEL_FETCHER: ${{ secrets.CHANNEL_FETCHER }}
           COOKIE_FETCHER: ${{ secrets.COOKIE_FETCHER }}
@@ -33,322 +33,73 @@ jobs:
           import os
           import json
           import requests
-          from urllib.parse import urlparse, parse_qs
 
-          # ==================================================
-          # FETCH JSON
-          # ==================================================
-          def safe_json(url):
-              try:
-                  headers = {
-                      "User-Agent": "Mozilla/5.0",
-                      "Referer": "https://www.google.com/",
-                      "Accept": "*/*"
-                  }
-                  print("=" * 60)
-                  print(f"FETCHING: {url}")
-                  r = requests.get(
-                      url,
-                      headers=headers,
-                      timeout=60,
-                      allow_redirects=True
-                  )
-                  print(f"STATUS: {r.status_code}")
-                  preview = r.text[:500].replace("\n", " ")
-                  print(f"PREVIEW: {preview}")
-                  if r.status_code != 200:
-                      print(f"FAILED: Status code {r.status_code}")
-                      return None
-                  data = r.json()
-                  print(f"DATA TYPE: {type(data)}")
-                  if isinstance(data, list):
-                      print(f"LIST LENGTH: {len(data)}")
-                      if len(data) > 0:
-                          print(f"FIRST ITEM KEYS: {list(data[0].keys()) if isinstance(data[0], dict) else 'NOT A DICT'}")
-                  elif isinstance(data, dict):
-                      print(f"DICT KEYS: {list(data.keys())}")
-                  return data
-              except Exception as e:
-                  print(f"ERROR: {e}")
-                  import traceback
-                  traceback.print_exc()
-                  return None
-
-          # ==================================================
-          # LOAD ENV
-          # ==================================================
           CHANNEL_FETCHER = os.environ.get("CHANNEL_FETCHER", "")
           COOKIE_FETCHER = os.environ.get("COOKIE_FETCHER", "")
           PLLIVE_COOKIE_FETCHER = os.environ.get("PLLIVE_COOKIE_FETCHER", "")
 
-          print("=" * 60)
-          print("SECRETS CHECK")
-          print(f"CHANNEL_FETCHER EXISTS: {bool(CHANNEL_FETCHER)}")
-          print(f"CHANNEL_FETCHER LENGTH: {len(CHANNEL_FETCHER)}")
-          print(f"COOKIE_FETCHER EXISTS: {bool(COOKIE_FETCHER)}")
-          print(f"PLLIVE_COOKIE_FETCHER EXISTS: {bool(PLLIVE_COOKIE_FETCHER)}")
+          print("=" * 80)
+          print("ENVIRONMENT VARIABLES:")
+          print(f"CHANNEL_FETCHER: '{CHANNEL_FETCHER}'")
+          print(f"COOKIE_FETCHER: '{COOKIE_FETCHER}'")
+          print(f"PLLIVE_COOKIE_FETCHER: '{PLLIVE_COOKIE_FETCHER}'")
+          print("=" * 80)
 
-          # ==================================================
-          # FETCH DATA
-          # ==================================================
-          channels = safe_json(CHANNEL_FETCHER)
-          
-          # Handle different possible structures
-          if channels is None:
-              print("ERROR: Failed to fetch channels")
-              channels = []
-          elif isinstance(channels, dict):
-              # Maybe the channels are nested in a key
-              print("Channels is a dict, checking for common keys...")
-              for key in ['channels', 'data', 'items', 'results']:
-                  if key in channels:
-                      channels = channels[key]
-                      print(f"Found channels under key: {key}")
-                      break
-              if not isinstance(channels, list):
-                  print("ERROR: Could not extract channel list from dict")
-                  channels = []
-          
-          print("=" * 60)
-          print(f"TOTAL CHANNELS: {len(channels)}")
-          
-          if len(channels) > 0:
-              print("SAMPLE CHANNEL:")
-              print(json.dumps(channels[0], indent=2))
-
-          cookie_data = safe_json(COOKIE_FETCHER) or []
-          pllive_cookie_data = safe_json(PLLIVE_COOKIE_FETCHER) or {}
-
-          # ==================================================
-          # MBLIVE COOKIE (from COOKIE_FETCHER)
-          # ==================================================
-          mblive_cookie = ""
-          if isinstance(cookie_data, list):
-              for item in cookie_data:
-                  if isinstance(item, dict) and "cookie" in item:
-                      mblive_cookie = item["cookie"]
-                      break
-
-          print("=" * 60)
-          print(f"MBLIVE COOKIE FOUND: {bool(mblive_cookie)}")
-          if mblive_cookie:
-              print(f"MBLIVE COOKIE: {mblive_cookie[:100]}...")
-
-          # ==================================================
-          # PLLIVE COOKIE MAP (from PLLIVE_COOKIE_FETCHER)
-          # ==================================================
-          pllive_cookie_map = {}
-          if isinstance(pllive_cookie_data, dict):
-              results = (
-                  pllive_cookie_data.get("successful_results", [])
-                  + pllive_cookie_data.get("failed_results", [])
-              )
-              for item in results:
-                  cid = str(item.get("channel_id", "")).strip()
-                  final_url = item.get("error_details", {}).get("final_url", "")
-                  if not cid or not final_url:
-                      continue
-                  try:
-                      parsed = urlparse(final_url)
-                      qs = parse_qs(parsed.query)
-                      hdnea = qs.get("__hdnea__", [""])[0]
-                      if hdnea:
-                          pllive_cookie_map[cid] = f"__hdnea__={hdnea}"
-                  except:
-                      pass
-
-          print("=" * 60)
-          print(f"PLLIVE COOKIES MAPPED: {len(pllive_cookie_map)}")
-
-          # ==================================================
-          # GENERATE PLAYLIST
-          # ==================================================
-          lines = ['#EXTM3U']
-          used_urls = set()
-          channel_count = 0
-          skipped_no_url = 0
-          skipped_duplicate = 0
-
-          def add_channel(ch):
-              global channel_count, skipped_no_url, skipped_duplicate
+          # Test CHANNEL_FETCHER
+          if CHANNEL_FETCHER:
+              print("\nTesting CHANNEL_FETCHER...")
               try:
-                  name = ch.get("name", "Unknown")
-                  cid = str(ch.get("id", "")).strip()
-                  category = ch.get("category", "Live TV")
-                  logo = ch.get("logo", "")
-                  url = ch.get("url", "")
+                  r = requests.get(CHANNEL_FETCHER, timeout=30)
+                  print(f"Status: {r.status_code}")
+                  print(f"Content-Type: {r.headers.get('content-type', 'unknown')}")
+                  print(f"Content Length: {len(r.text)} chars")
+                  print(f"\nFirst 1000 chars:\n{r.text[:1000]}")
                   
-                  print(f"\nProcessing: {name} (ID: {cid})")
-                  
-                  # Skip if no URL
-                  if not url:
-                      print(f"  SKIPPED: No URL")
-                      skipped_no_url += 1
-                      return
-                  
-                  # Skip if already used
-                  if url in used_urls:
-                      print(f"  SKIPPED: Duplicate URL")
-                      skipped_duplicate += 1
-                      return
-                  
-                  used_urls.add(url)
-                  print(f"  URL: {url[:80]}...")
-
-                  # Add EXTINF line (your format: no tvg-id, no tvg-name)
-                  lines.append(
-                      f'#EXTINF:-1 tvg-logo="{logo}" group-title="{category}",{name}'
-                  )
-
-                  # Handle multiple keys from "keys" array
-                  keys = ch.get("keys")
-                  valid_keys = []
-
-                  if isinstance(keys, list):
-                      # Multiple keys format
-                      print(f"  Found {len(keys)} keys in array")
-                      for key_item in keys:
-                          if not isinstance(key_item, dict):
-                              continue
-                          
-                          key_id = key_item.get("keyId")
-                          key_value = key_item.get("key")
-                          
-                          if key_id is None or key_value is None:
-                              continue
-                          
-                          key_id = str(key_id).strip()
-                          key_value = str(key_value).strip()
-                          
-                          if (
-                              key_id 
-                              and key_value 
-                              and key_id.lower() != "null"
-                              and key_value.lower() != "null"
-                          ):
-                              valid_keys.append(f"{key_id}:{key_value}")
-                  
-                  elif isinstance(keys, dict):
-                      # Single key object format
-                      key_id = keys.get("keyId")
-                      key_value = keys.get("key")
-                      
-                      if key_id is not None and key_value is not None:
-                          key_id = str(key_id).strip()
-                          key_value = str(key_value).strip()
-                          
-                          if (
-                              key_id 
-                              and key_value 
-                              and key_id.lower() != "null"
-                              and key_value.lower() != "null"
-                          ):
-                              valid_keys.append(f"{key_id}:{key_value}")
-
-                  # Add clearkey license if valid keys exist
-                  if valid_keys:
-                      print(f"  Adding {len(valid_keys)} DRM keys")
-                      lines.append("#KODIPROP:inputstream.adaptive.license_type=clearkey")
-                      lines.append(
-                          f"#KODIPROP:inputstream.adaptive.license_key={','.join(valid_keys)}"
-                      )
-
-                  # Add stream headers as separate KODIPROP line
-                  lines.append("#KODIPROP:inputstream.adaptive.stream_headers=user-agent=Droovy")
-
-                  # Determine which cookie to use based on CDN
-                  cookie = ""
-                  
-                  # Check if URL contains jiotvpllive.cdn.jio.com (PLLIVE CDN)
-                  if "jiotvpllive.cdn.jio.com" in url:
-                      # Use PLLIVE cookie map
-                      cookie = pllive_cookie_map.get(cid, "")
-                      print(f"  [PLLIVE] Cookie from map: {bool(cookie)}")
-                  
-                  # Check if URL contains other Jio CDN patterns (MBLIVE or similar)
-                  elif "jiotv" in url.lower() and "cdn" in url.lower():
-                      # Use MBLIVE cookie from COOKIE_FETCHER
-                      cookie = mblive_cookie
-                      print(f"  [MBLIVE] Using MBLIVE cookie: {bool(cookie)}")
-                  
-                  else:
-                      # For other URLs, try MBLIVE cookie as fallback
-                      cookie = mblive_cookie
-                      print(f"  [OTHER] Using MBLIVE cookie as fallback: {bool(cookie)}")
-
-                  # Build final URL with Cookie appended using ?|Cookie= syntax
-                  if cookie:
-                      # Check if URL already has query parameters
-                      if "?" in url:
-                          final_url = f"{url}|Cookie={cookie}"
-                      else:
-                          final_url = f"{url}?|Cookie={cookie}"
-                  else:
-                      final_url = url
-
-                  lines.append(final_url)
-                  lines.append("")
-                  channel_count += 1
-                  print(f"  ✓ ADDED")
-
+                  try:
+                      data = r.json()
+                      print(f"\nParsed as JSON successfully")
+                      print(f"Type: {type(data)}")
+                      if isinstance(data, list):
+                          print(f"List length: {len(data)}")
+                          if len(data) > 0:
+                              print(f"First item: {json.dumps(data[0], indent=2)[:500]}")
+                      elif isinstance(data, dict):
+                          print(f"Dict keys: {list(data.keys())}")
+                  except Exception as e:
+                      print(f"Failed to parse as JSON: {e}")
               except Exception as e:
-                  print(f"  ✗ CHANNEL ERROR: {e}")
-                  import traceback
-                  traceback.print_exc()
-
-          # ==================================================
-          # PROCESS ALL CHANNELS
-          # ==================================================
-          print("=" * 60)
-          print("PROCESSING CHANNELS...")
-          
-          if len(channels) == 0:
-              print("WARNING: No channels to process!")
+                  print(f"Request failed: {e}")
           else:
-              # Process first 5 channels with detailed logging
-              for i, ch in enumerate(channels[:5]):
-                  print(f"\n{'='*60}")
-                  print(f"CHANNEL {i+1}/{min(5, len(channels))}")
-                  add_channel(ch)
-              
-              # Process remaining channels without detailed logging
-              if len(channels) > 5:
-                  print(f"\n{'='*60}")
-                  print(f"Processing remaining {len(channels) - 5} channels...")
-                  for ch in channels[5:]:
-                      add_channel(ch)
+              print("\nCHANNEL_FETCHER is EMPTY!")
 
-          # ==================================================
-          # SAVE FILE
-          # ==================================================
-          output_file = "jtv.m3u"
-          with open(output_file, "w", encoding="utf-8") as f:
-              f.write("\n".join(lines))
+          # Test COOKIE_FETCHER
+          if COOKIE_FETCHER:
+              print("\n" + "=" * 80)
+              print("Testing COOKIE_FETCHER...")
+              try:
+                  r = requests.get(COOKIE_FETCHER, timeout=30)
+                  print(f"Status: {r.status_code}")
+                  print(f"Content Length: {len(r.text)} chars")
+                  print(f"\nFirst 500 chars:\n{r.text[:500]}")
+              except Exception as e:
+                  print(f"Request failed: {e}")
+          else:
+              print("\nCOOKIE_FETCHER is EMPTY!")
 
-          print("\n" + "=" * 60)
-          print(f"GENERATED CHANNELS: {channel_count}")
-          print(f"SKIPPED (no URL): {skipped_no_url}")
-          print(f"SKIPPED (duplicate): {skipped_duplicate}")
-          print(f"UNIQUE URLs: {len(used_urls)}")
-          print(f"OUTPUT FILE: {output_file}")
-          
-          # Show first few lines of generated file
-          print("\nFIRST 10 LINES OF GENERATED FILE:")
-          with open(output_file, "r") as f:
-              for i, line in enumerate(f):
-                  if i < 10:
-                      print(line.rstrip())
-                  else:
-                      break
-          
-          print("=" * 60)
-          print("DONE")
+          # Test PLLIVE_COOKIE_FETCHER
+          if PLLIVE_COOKIE_FETCHER:
+              print("\n" + "=" * 80)
+              print("Testing PLLIVE_COOKIE_FETCHER...")
+              try:
+                  r = requests.get(PLLIVE_COOKIE_FETCHER, timeout=30)
+                  print(f"Status: {r.status_code}")
+                  print(f"Content Length: {len(r.text)} chars")
+                  print(f"\nFirst 500 chars:\n{r.text[:500]}")
+              except Exception as e:
+                  print(f"Request failed: {e}")
+          else:
+              print("\nPLLIVE_COOKIE_FETCHER is EMPTY!")
+
+          print("\n" + "=" * 80)
+          print("DEBUG COMPLETE")
           PYEOF
-
-      - name: Commit Playlist
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add jtv.m3u
-          git commit -m "Auto update playlist" || echo "No changes"
-          git push
