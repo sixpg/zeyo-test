@@ -54,13 +54,24 @@ jobs:
                       allow_redirects=True
                   )
                   print(f"STATUS: {r.status_code}")
-                  preview = r.text[:300].replace("\n", " ")
+                  preview = r.text[:500].replace("\n", " ")
                   print(f"PREVIEW: {preview}")
                   if r.status_code != 200:
+                      print(f"FAILED: Status code {r.status_code}")
                       return None
-                  return r.json()
+                  data = r.json()
+                  print(f"DATA TYPE: {type(data)}")
+                  if isinstance(data, list):
+                      print(f"LIST LENGTH: {len(data)}")
+                      if len(data) > 0:
+                          print(f"FIRST ITEM KEYS: {list(data[0].keys()) if isinstance(data[0], dict) else 'NOT A DICT'}")
+                  elif isinstance(data, dict):
+                      print(f"DICT KEYS: {list(data.keys())}")
+                  return data
               except Exception as e:
                   print(f"ERROR: {e}")
+                  import traceback
+                  traceback.print_exc()
                   return None
 
           # ==================================================
@@ -73,15 +84,37 @@ jobs:
           print("=" * 60)
           print("SECRETS CHECK")
           print(f"CHANNEL_FETCHER EXISTS: {bool(CHANNEL_FETCHER)}")
+          print(f"CHANNEL_FETCHER LENGTH: {len(CHANNEL_FETCHER)}")
           print(f"COOKIE_FETCHER EXISTS: {bool(COOKIE_FETCHER)}")
           print(f"PLLIVE_COOKIE_FETCHER EXISTS: {bool(PLLIVE_COOKIE_FETCHER)}")
 
           # ==================================================
           # FETCH DATA
           # ==================================================
-          channels = safe_json(CHANNEL_FETCHER) or []
+          channels = safe_json(CHANNEL_FETCHER)
+          
+          # Handle different possible structures
+          if channels is None:
+              print("ERROR: Failed to fetch channels")
+              channels = []
+          elif isinstance(channels, dict):
+              # Maybe the channels are nested in a key
+              print("Channels is a dict, checking for common keys...")
+              for key in ['channels', 'data', 'items', 'results']:
+                  if key in channels:
+                      channels = channels[key]
+                      print(f"Found channels under key: {key}")
+                      break
+              if not isinstance(channels, list):
+                  print("ERROR: Could not extract channel list from dict")
+                  channels = []
+          
           print("=" * 60)
           print(f"TOTAL CHANNELS: {len(channels)}")
+          
+          if len(channels) > 0:
+              print("SAMPLE CHANNEL:")
+              print(json.dumps(channels[0], indent=2))
 
           cookie_data = safe_json(COOKIE_FETCHER) or []
           pllive_cookie_data = safe_json(PLLIVE_COOKIE_FETCHER) or {}
@@ -133,9 +166,11 @@ jobs:
           lines = ['#EXTM3U']
           used_urls = set()
           channel_count = 0
+          skipped_no_url = 0
+          skipped_duplicate = 0
 
           def add_channel(ch):
-              global channel_count
+              global channel_count, skipped_no_url, skipped_duplicate
               try:
                   name = ch.get("name", "Unknown")
                   cid = str(ch.get("id", "")).strip()
@@ -143,12 +178,22 @@ jobs:
                   logo = ch.get("logo", "")
                   url = ch.get("url", "")
                   
-                  # Skip if no URL or already used
+                  print(f"\nProcessing: {name} (ID: {cid})")
+                  
+                  # Skip if no URL
                   if not url:
+                      print(f"  SKIPPED: No URL")
+                      skipped_no_url += 1
                       return
+                  
+                  # Skip if already used
                   if url in used_urls:
+                      print(f"  SKIPPED: Duplicate URL")
+                      skipped_duplicate += 1
                       return
+                  
                   used_urls.add(url)
+                  print(f"  URL: {url[:80]}...")
 
                   # Add EXTINF line (your format: no tvg-id, no tvg-name)
                   lines.append(
@@ -161,6 +206,7 @@ jobs:
 
                   if isinstance(keys, list):
                       # Multiple keys format
+                      print(f"  Found {len(keys)} keys in array")
                       for key_item in keys:
                           if not isinstance(key_item, dict):
                               continue
@@ -201,6 +247,7 @@ jobs:
 
                   # Add clearkey license if valid keys exist
                   if valid_keys:
+                      print(f"  Adding {len(valid_keys)} DRM keys")
                       lines.append("#KODIPROP:inputstream.adaptive.license_type=clearkey")
                       lines.append(
                           f"#KODIPROP:inputstream.adaptive.license_key={','.join(valid_keys)}"
@@ -216,17 +263,18 @@ jobs:
                   if "jiotvpllive.cdn.jio.com" in url:
                       # Use PLLIVE cookie map
                       cookie = pllive_cookie_map.get(cid, "")
-                      print(f"  [PLLIVE] {name} (ID: {cid}) - Cookie from map: {bool(cookie)}")
+                      print(f"  [PLLIVE] Cookie from map: {bool(cookie)}")
                   
                   # Check if URL contains other Jio CDN patterns (MBLIVE or similar)
                   elif "jiotv" in url.lower() and "cdn" in url.lower():
                       # Use MBLIVE cookie from COOKIE_FETCHER
                       cookie = mblive_cookie
-                      print(f"  [MBLIVE] {name} (ID: {cid}) - Using MBLIVE cookie: {bool(cookie)}")
+                      print(f"  [MBLIVE] Using MBLIVE cookie: {bool(cookie)}")
                   
                   else:
                       # For other URLs, try MBLIVE cookie as fallback
                       cookie = mblive_cookie
+                      print(f"  [OTHER] Using MBLIVE cookie as fallback: {bool(cookie)}")
 
                   # Build final URL with Cookie appended using ?|Cookie= syntax
                   if cookie:
@@ -241,17 +289,34 @@ jobs:
                   lines.append(final_url)
                   lines.append("")
                   channel_count += 1
+                  print(f"  ✓ ADDED")
 
               except Exception as e:
-                  print(f"CHANNEL ERROR ({ch.get('name', 'Unknown')}): {e}")
+                  print(f"  ✗ CHANNEL ERROR: {e}")
+                  import traceback
+                  traceback.print_exc()
 
           # ==================================================
           # PROCESS ALL CHANNELS
           # ==================================================
           print("=" * 60)
           print("PROCESSING CHANNELS...")
-          for ch in channels:
-              add_channel(ch)
+          
+          if len(channels) == 0:
+              print("WARNING: No channels to process!")
+          else:
+              # Process first 5 channels with detailed logging
+              for i, ch in enumerate(channels[:5]):
+                  print(f"\n{'='*60}")
+                  print(f"CHANNEL {i+1}/{min(5, len(channels))}")
+                  add_channel(ch)
+              
+              # Process remaining channels without detailed logging
+              if len(channels) > 5:
+                  print(f"\n{'='*60}")
+                  print(f"Processing remaining {len(channels) - 5} channels...")
+                  for ch in channels[5:]:
+                      add_channel(ch)
 
           # ==================================================
           # SAVE FILE
@@ -260,10 +325,22 @@ jobs:
           with open(output_file, "w", encoding="utf-8") as f:
               f.write("\n".join(lines))
 
-          print("=" * 60)
+          print("\n" + "=" * 60)
           print(f"GENERATED CHANNELS: {channel_count}")
+          print(f"SKIPPED (no URL): {skipped_no_url}")
+          print(f"SKIPPED (duplicate): {skipped_duplicate}")
           print(f"UNIQUE URLs: {len(used_urls)}")
           print(f"OUTPUT FILE: {output_file}")
+          
+          # Show first few lines of generated file
+          print("\nFIRST 10 LINES OF GENERATED FILE:")
+          with open(output_file, "r") as f:
+              for i, line in enumerate(f):
+                  if i < 10:
+                      print(line.rstrip())
+                  else:
+                      break
+          
           print("=" * 60)
           print("DONE")
           PYEOF
