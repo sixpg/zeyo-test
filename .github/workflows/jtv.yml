@@ -26,13 +26,14 @@ jobs:
         env:
           CHANNEL_FETCHER: ${{ secrets.CHANNEL_FETCHER }}
           COOKIE_FETCHER: ${{ secrets.COOKIE_FETCHER }}
+          PLLIVE_COOKIE_FETCHER: ${{ secrets.PLLIVE_COOKIE_FETCHER }}
 
         run: |
           python <<'EOF'
           import json
           import os
           import requests
-          from urllib.parse import urlparse, urlunparse
+          from urllib.parse import urlparse, urlunparse, parse_qs
 
           USER_AGENT = "PlayTV/7.1.5 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7"
 
@@ -71,11 +72,13 @@ jobs:
           # ==================================================
           CHANNEL_FETCHER = os.environ.get("CHANNEL_FETCHER", "").strip()
           COOKIE_FETCHER = os.environ.get("COOKIE_FETCHER", "").strip()
+          PLLIVE_COOKIE_FETCHER = os.environ.get("PLLIVE_COOKIE_FETCHER", "").strip()
 
           print("=" * 60)
           print("SECRETS CHECK")
           print(f"CHANNEL_FETCHER EXISTS: {bool(CHANNEL_FETCHER)}")
           print(f"COOKIE_FETCHER EXISTS: {bool(COOKIE_FETCHER)}")
+          print(f"PLLIVE_COOKIE_FETCHER EXISTS: {bool(PLLIVE_COOKIE_FETCHER)}")
 
           # ==================================================
           # FETCH DATA
@@ -87,6 +90,7 @@ jobs:
           print(f"TOTAL CHANNELS: {len(channels)}")
 
           cookie_data = safe_json(COOKIE_FETCHER) or []
+          pllive_cookie_data = safe_json(PLLIVE_COOKIE_FETCHER) or {}
 
           # ==================================================
           # MBLIVE COOKIE
@@ -102,6 +106,41 @@ jobs:
 
           print("=" * 60)
           print(f"MBLIVE COOKIE FOUND: {bool(mblive_cookie)}")
+
+          # ==================================================
+          # PLLIVE COOKIE MAP
+          # ==================================================
+          pllive_cookie_map = {}
+          if isinstance(pllive_cookie_data, dict):
+              results = (
+                  pllive_cookie_data.get("successful_results", [])
+                  + pllive_cookie_data.get("failed_results", [])
+              )
+              for item in results:
+                  if not isinstance(item, dict):
+                      continue
+                  cid = str(item.get("channel_id", "")).strip()
+                  if not cid:
+                      continue
+                  error_details = item.get("error_details")
+                  final_url = (
+                      error_details.get("final_url", "")
+                      if isinstance(error_details, dict)
+                      else ""
+                  ) or item.get("final_url", "")
+                  if not final_url:
+                      continue
+                  try:
+                      parsed = urlparse(final_url)
+                      qs = parse_qs(parsed.query)
+                      hdnea = qs.get("__hdnea__", [""])[0]
+                      if hdnea:
+                          pllive_cookie_map[cid] = f"__hdnea__={hdnea}"
+                  except Exception:
+                      pass
+
+          print("=" * 60)
+          print(f"PLLIVE COOKIES: {len(pllive_cookie_map)}")
 
           # ==================================================
           # HELPERS
@@ -150,23 +189,25 @@ jobs:
 
               return valid_keys
 
-          def split_url_and_cookie(raw_url):
+          def split_url_and_cookie(raw_url, cid):
               parsed = urlparse(raw_url)
               host = parsed.netloc.lower()
               clean_url = raw_url
               cookie = ""
 
               if "pllive" in host:
+                  url_cookie = ""
                   if parsed.query:
                       kept_params = []
                       for param in parsed.query.split("&"):
                           if param.startswith("__hdnea__="):
-                              cookie = param
+                              url_cookie = param
                           elif param:
                               kept_params.append(param)
                       clean_url = urlunparse(
                           parsed._replace(query="&".join(kept_params))
                       )
+                  cookie = pllive_cookie_map.get(cid, "") or url_cookie
               elif "mblive" in host:
                   cookie = mblive_cookie
 
@@ -190,7 +231,7 @@ jobs:
                       return
                   used.add(url)
 
-                  clean_url, cookie = split_url_and_cookie(url)
+                  clean_url, cookie = split_url_and_cookie(url, cid)
 
                   lines.append(
                       f'#EXTINF:-1 tvg-id="{cid}" '
