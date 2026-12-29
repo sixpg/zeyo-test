@@ -250,7 +250,7 @@ jobs:
                           f"#KODIPROP:inputstream.adaptive.license_key={','.join(valid_keys)}"
                       )
 
-                  lines.append(f"#EXTVLCOPT:http-user-agent={USER_AGENT}")
+                  lines.append(f"#EXTVLCOPT:http-user-agent=Droovy")
 
                   if cookie:
                       exthttp = json.dumps({"cookie": cookie}, separators=(",", ":"))
